@@ -94,42 +94,43 @@ void binder_trans_handler(void *data, struct binder_proc *target_proc,
 				struct binder_thread *thread,
 				struct binder_transaction_data *tr)
 {
-	char buf_data[INTERFACETOKEN_BUFF_SIZE];
-	size_t buf_data_size;
-	char buf[INTERFACETOKEN_BUFF_SIZE] = {0};
-	int i = 0;
-	int j = 0;
+	uid_t target_uid;
 
-	if (!(tr->flags & TF_ONE_WAY) /*report sync binder call*/
-		&& target_proc
-		&& (NULL != target_proc->tsk)
-		&& (NULL != proc->tsk)
-		&& (task_uid(target_proc->tsk).val > MIN_USERAPP_UID)
-		&& (proc->pid != target_proc->pid)
-		&& is_frozen_tg(target_proc->tsk)) {
-		hans_report(SYNC_BINDER, task_tgid_nr(proc->tsk), task_uid(proc->tsk).val, task_tgid_nr(target_proc->tsk), task_uid(target_proc->tsk).val, "SYNC_BINDER", -1);
-	}
+	if (unlikely(!target_proc || !target_proc->tsk || !proc || !proc->tsk))
+		return;
+
+	if (proc->pid == target_proc->pid)
+		return;
+
+	target_uid = task_uid(target_proc->tsk).val;
 
 #if defined(CONFIG_CFS_BANDWIDTH)
-	if (!(tr->flags & TF_ONE_WAY) /*report sync binder call*/
-		&& target_proc
-		&& (NULL != target_proc->tsk)
-		&& (NULL != proc->tsk)
-		&& (task_uid(target_proc->tsk).val > MIN_USERAPP_UID || task_uid(target_proc->tsk).val == HANS_SYSTEM_UID) //uid >10000
-		&& is_belong_cpugrp(target_proc->tsk)) {
-		hans_report(SYNC_BINDER_CPUCTL, task_tgid_nr(proc->tsk), task_uid(proc->tsk).val, task_tgid_nr(target_proc->tsk), task_uid(target_proc->tsk).val, "SYNC_BINDER_CPUCTL", -1);
-            }
+	if (!(tr->flags & TF_ONE_WAY)
+		&& (target_uid > MIN_USERAPP_UID || target_uid == HANS_SYSTEM_UID)
+		&& unlikely(is_belong_cpugrp(target_proc->tsk))) {
+		hans_report(SYNC_BINDER_CPUCTL, task_tgid_nr(proc->tsk), task_uid(proc->tsk).val,
+			task_tgid_nr(target_proc->tsk), target_uid, "SYNC_BINDER_CPUCTL", -1);
+	}
 #endif
 
-	if ((tr->flags & TF_ONE_WAY) /*report async binder call*/
-		&& target_proc
-		&& (NULL != target_proc->tsk)
-		&& (NULL != proc->tsk)
-		&& (task_uid(target_proc->tsk).val > MIN_USERAPP_UID)
-		&& (proc->pid != target_proc->pid)
-		&& is_frozen_tg(target_proc->tsk)) {
-		buf_data_size = tr->data_size>INTERFACETOKEN_BUFF_SIZE ?INTERFACETOKEN_BUFF_SIZE:tr->data_size;
-		if (!copy_from_user_compatible(buf_data, (char*)tr->data.ptr.buffer, buf_data_size)) {
+	if (target_uid <= MIN_USERAPP_UID)
+		return;
+
+	if (likely(!is_frozen_tg(target_proc->tsk)))
+		return;
+
+	if (!(tr->flags & TF_ONE_WAY)) {
+		hans_report(SYNC_BINDER, task_tgid_nr(proc->tsk), task_uid(proc->tsk).val,
+			task_tgid_nr(target_proc->tsk), target_uid, "SYNC_BINDER", -1);
+	} else {
+		char buf_data[INTERFACETOKEN_BUFF_SIZE];
+		char buf[INTERFACETOKEN_BUFF_SIZE] = {0};
+		size_t buf_data_size;
+		int i = 0;
+		int j = 0;
+
+		buf_data_size = tr->data_size > INTERFACETOKEN_BUFF_SIZE ? INTERFACETOKEN_BUFF_SIZE : tr->data_size;
+		if (!copy_from_user_compatible(buf_data, (char *)tr->data.ptr.buffer, buf_data_size)) {
 			/*1.skip first PARCEL_OFFSET bytes (useless data)
 			  2.make sure the invalid address issue is not occuring(j =PARCEL_OFFSET+1, j+=2)
 			  3.java layer uses 2 bytes char. And only the first bytes has the data.(p+=2)*/
@@ -141,39 +142,13 @@ void binder_trans_handler(void *data, struct binder_proc *target_proc,
 					j += 2;
 					p += 2;
 				}
-				if (i == INTERFACETOKEN_BUFF_SIZE) buf[i-1] = '\0';
+				if (i == INTERFACETOKEN_BUFF_SIZE)
+					buf[i - 1] = '\0';
 			}
-			hans_report(ASYNC_BINDER, task_tgid_nr(proc->tsk), task_uid(proc->tsk).val, task_tgid_nr(target_proc->tsk), task_uid(target_proc->tsk).val, buf, tr->code);
+			hans_report(ASYNC_BINDER, task_tgid_nr(proc->tsk), task_uid(proc->tsk).val,
+				task_tgid_nr(target_proc->tsk), target_uid, buf, tr->code);
 		}
 	}
-
-
-#if 0 /* ONLY FOR DEBUG*/
-        if ((!(tr->flags & TF_ONE_WAY)) /*report sync binder call*/
-                && target_proc
-                && (task_uid(target_proc->tsk).val > MIN_USERAPP_UID)
-                && (proc->pid != target_proc->pid)) {
-                buf_data_size = tr->data_size>INTERFACETOKEN_BUFF_SIZE ?INTERFACETOKEN_BUFF_SIZE:tr->data_size;
-                if (!copy_from_user_compatible(buf_data, (char*)tr->data.ptr.buffer, buf_data_size)) {
-                        /*1.skip first PARCEL_OFFSET bytes (useless data)
-                          2.make sure the invalid address issue is not occuring(j =PARCEL_OFFSET+1, j+=2)
-                          3.java layer uses 2 bytes char. And only the first bytes has the data.(p+=2)*/
-                        if (buf_data_size > PARCEL_OFFSET) {
-                                char *p = (char *)(buf_data) + PARCEL_OFFSET;
-                                j = PARCEL_OFFSET + 1;
-                                while (i < INTERFACETOKEN_BUFF_SIZE && j < buf_data_size && *p != '\0') {
-                                        buf[i++] = *p;
-                                        j += 2;
-                                        p += 2;
-                                }
-                                if (i == INTERFACETOKEN_BUFF_SIZE) buf[i-1] = '\0';
-                        }
-			printk(KERN_ERR "HANS binder: %d:%d-->%d:%d, %s, %u\n", task_tgid_nr(proc->tsk), task_uid(proc->tsk).val, task_tgid_nr(target_proc->tsk), task_uid(target_proc->tsk).val, buf, tr->code);
-                }
-        }
-#endif
-
-
 }
 
 void binder_reply_handler(void *data, struct binder_proc *target_proc,
@@ -182,13 +157,18 @@ void binder_reply_handler(void *data, struct binder_proc *target_proc,
 				struct binder_transaction_data *tr)
 {
 	/*only sync binder call has BC_REPLY*/
-	if (target_proc
-		&& (NULL != target_proc->tsk)
-		&& (NULL != proc->tsk)
-		&& (task_uid(target_proc->tsk).val <= MAX_SYSTEM_UID)
-		&& (proc->pid != target_proc->pid)
-		&& is_frozen_tg(target_proc->tsk)) {
-		hans_report(SYNC_BINDER, task_tgid_nr(proc->tsk), task_uid(proc->tsk).val, task_tgid_nr(target_proc->tsk), task_uid(target_proc->tsk).val, "SYNC_BINDER_REPLY", -1);
+	if (unlikely(!target_proc || !target_proc->tsk || !proc || !proc->tsk))
+		return;
+
+	if (proc->pid == target_proc->pid)
+		return;
+
+	if (task_uid(target_proc->tsk).val > MAX_SYSTEM_UID)
+		return;
+
+	if (unlikely(is_frozen_tg(target_proc->tsk))) {
+		hans_report(SYNC_BINDER, task_tgid_nr(proc->tsk), task_uid(proc->tsk).val,
+			task_tgid_nr(target_proc->tsk), task_uid(target_proc->tsk).val, "SYNC_BINDER_REPLY", -1);
 	}
 }
 
@@ -229,25 +209,27 @@ void binder_alloc_handler(void *data, size_t size, size_t *free_async_space, int
 	struct task_struct *p = NULL;
 	struct binder_alloc *alloc = NULL;
 
-	alloc = container_of(free_async_space, struct binder_alloc, free_async_space);
-	if (alloc == NULL) {
+	if (likely(!is_async))
 		return;
-	}
+
+	alloc = container_of(free_async_space, struct binder_alloc, free_async_space);
+	if (unlikely(alloc == NULL))
+		return;
 
 	/*
 	* async buffer free space bigger 1/3 buffer or buffer free lower 100K
 	*/
-	if (is_async
-		&& (alloc->free_async_space < 3 * (size + sizeof(struct binder_buffer))
-		|| (alloc->free_async_space < 100*1024))) {
+	if (unlikely(alloc->free_async_space < 3 * (size + sizeof(struct binder_buffer))
+		|| (alloc->free_async_space < 100 * 1024))) {
 		rcu_read_lock();
 		p = find_task_by_vpid(alloc->pid);
 		if (p)
 			get_task_struct(p);
 		rcu_read_unlock();
 		if (p != NULL) {
-			if (is_frozen_tg(p))
-				hans_report(ASYNC_BINDER, task_tgid_nr(current), task_uid(current).val, task_tgid_nr(p), task_uid(p).val, "free_buffer_full", -1);
+			if (unlikely(is_frozen_tg(p)))
+				hans_report(ASYNC_BINDER, task_tgid_nr(current), task_uid(current).val,
+					task_tgid_nr(p), task_uid(p).val, "free_buffer_full", -1);
 			put_task_struct(p);
 		}
 	}
@@ -279,25 +261,28 @@ void binder_alloc_handler(void *data, size_t size, struct binder_alloc *alloc, i
 
 void send_signal_handler(void *data, int sig, struct task_struct *killer, struct task_struct *dst)
 {
-	if (!dst || !killer) {
+	if (unlikely(!dst || !killer))
 		return;
-	}
-	if (is_frozen_tg(dst)  /*signal receiver thread group is frozen?*/
-		&& (sig == SIGKILL || sig == SIGTERM || sig == SIGABRT || sig == SIGQUIT)) {
-		if (hans_report(SIGNAL, task_tgid_nr(killer), task_uid(killer).val, task_tgid_nr(dst), task_uid(dst).val, "signal", sig) == HANS_ERROR) {
-			printk(KERN_ERR "HANS: report signal-freeze failed, sig = %d, caller = %d, target_uid = %d\n", sig, task_tgid_nr(killer), task_uid(dst).val);
+
+	if (unlikely((sig == SIGKILL || sig == SIGTERM || sig == SIGABRT || sig == SIGQUIT)
+		&& is_frozen_tg(dst))) {
+		if (hans_report(SIGNAL, task_tgid_nr(killer), task_uid(killer).val,
+			task_tgid_nr(dst), task_uid(dst).val, "signal", sig) == HANS_ERROR) {
+			pr_debug("HANS: report signal-freeze failed, sig = %d, caller = %d, target_uid = %d\n",
+				sig, task_tgid_nr(killer), task_uid(dst).val);
 		}
 	}
 
 #if defined(CONFIG_CFS_BANDWIDTH)
-	if (is_belong_cpugrp(dst)  /*signal receiver thread group is cpuctl?*/
-		&& (sig == SIGKILL || sig == SIGTERM || sig == SIGABRT || sig == SIGQUIT || sig == SIGIO)) {
-			if (hans_report(SIGNAL, task_tgid_nr(killer), task_uid(killer).val, task_tgid_nr(dst), task_uid(dst).val, "signal", sig) == HANS_ERROR) {
-			printk(KERN_ERR "HANS: report signal-cpuctl failed, sig = %d, caller = %d, target_uid = %d\n", sig, task_tgid_nr(killer), task_uid(dst).val);
+	if (unlikely((sig == SIGKILL || sig == SIGTERM || sig == SIGABRT || sig == SIGQUIT || sig == SIGIO)
+		&& is_belong_cpugrp(dst))) {
+		if (hans_report(SIGNAL, task_tgid_nr(killer), task_uid(killer).val,
+			task_tgid_nr(dst), task_uid(dst).val, "signal", sig) == HANS_ERROR) {
+			pr_debug("HANS: report signal-cpuctl failed, sig = %d, caller = %d, target_uid = %d\n",
+				sig, task_tgid_nr(killer), task_uid(dst).val);
 		}
 	}
 #endif
-
 }
 
 /* to adapt "fg_todo" binder proc in worklist */
@@ -367,7 +352,7 @@ static bool is_need_check_incoming_transaction(ktime_t current_time, ktime_t sta
 		if (delta < INCOMING_TRANSACTION_IGNORE_TIME) {
 			return true;
 		} else {
-			printk(KERN_ERR "HANS binder: incoming transaction delta time %lldms\n", delta);
+			pr_debug("HANS binder: incoming transaction delta time %lldms\n", delta);
 			return false;
 		}
 	}
@@ -411,7 +396,7 @@ void hans_check_uid_proc_status_detail(struct binder_proc *proc, enum message_ty
 								hans_report(type, from_pid, from_uid, to_pid, to_uid, "FROZEN_TRANS_THREAD1", need_reply);
 								return;
 							} else {
-								printk(KERN_ERR "HANS binder: internal uid %d:%d->%d\n", to_uid, from_pid, to_pid);
+								pr_debug("HANS binder: internal uid %d:%d->%d\n", to_uid, from_pid, to_pid);
 							}
 						} else if (!(btrans->flags & TF_ONE_WAY)){
 							/*binder thread is full, anyway, there is a sync binder, should unfreeze it*/
@@ -447,7 +432,7 @@ void hans_check_uid_proc_status_detail(struct binder_proc *proc, enum message_ty
 						hans_report(type, from_pid, from_uid, to_pid, to_uid, "FROZEN_TRANS_STACK", need_reply);
 						return;
 					} else {
-						printk(KERN_ERR "HANS binder: internal uid %d:%d->%d\n", to_uid, from_pid, to_pid);
+						pr_debug("HANS binder: internal uid %d:%d->%d\n", to_uid, from_pid, to_pid);
 					}
 				} else {
 					spin_unlock(&btrans->lock);
@@ -472,7 +457,7 @@ void hans_check_uid_proc_status_detail(struct binder_proc *proc, enum message_ty
 						hans_report(type, from_pid, from_uid, to_pid, to_uid, "FROZEN_TRANS_PROC1", need_reply);
 						return;
 					} else {
-						printk(KERN_ERR "HANS binder: internal uid %d:%d->%d in proc_todo list\n", to_uid, from_pid, to_pid);
+						pr_debug("HANS binder: internal uid %d:%d->%d in proc_todo list\n", to_uid, from_pid, to_pid);
 					}
 				} else if (!(btrans->flags & TF_ONE_WAY)) {
 					/*binder thread is full, anyway, there is a sync binder, should unfreeze it*/
@@ -515,7 +500,7 @@ void hans_check_uid_proc_status_detail(struct binder_proc *proc, enum message_ty
 						hans_report(type, from_pid, from_uid, to_pid, to_uid, "FROZEN_TRANS_FG_PROC1", need_reply);
 						return;
 					} else {
-						printk(KERN_ERR "HANS binder: internal uid %d:%d->%d in fg_todo list\n", to_uid, from_pid, to_pid);
+						pr_debug("HANS binder: internal uid %d:%d->%d in fg_todo list\n", to_uid, from_pid, to_pid);
 					}
 				} else if (!(btrans->flags & TF_ONE_WAY)) {
 					/*binder thread is full, anyway, there is a sync binder, should unfreeze it*/

@@ -44,6 +44,8 @@ struct p_uid_info {
 };
 
 spinlock_t map_lock; /* two maps use the same spinlock */
+static atomic_t uid_map_count = ATOMIC_INIT(0);
+static atomic_t p_uid_map_count = ATOMIC_INIT(0);
 
 /*
  * persistent == 0 add a monitored uid, it will be removed on receiving a packet
@@ -60,7 +62,7 @@ static int hans_add_uid_hash(uid_t target_uid, int persistent) {
 		hash_for_each_possible(p_uid_map, p_info, hnode, target_uid) {
 			if(p_info->uid == target_uid) {
 				spin_unlock_irqrestore(&map_lock, flags);
-				printk(KERN_WARNING "hans uid %d is already in p_uid_map\n", target_uid);
+				pr_debug("hans uid %d is already in p_uid_map\n", target_uid);
 				return -1;
 			}
 		}
@@ -68,27 +70,29 @@ static int hans_add_uid_hash(uid_t target_uid, int persistent) {
 		p_info = kmalloc(sizeof(struct p_uid_info), GFP_ATOMIC);
 		if(p_info == NULL) {
 			spin_unlock_irqrestore(&map_lock, flags);
-			printk(KERN_WARNING "hans uid %d not added to p_uid_map due to no memory\n", target_uid);
+			pr_debug("hans uid %d not added to p_uid_map due to no memory\n", target_uid);
 			return -1;
 		}
 		p_info->uid = target_uid;
 		p_info->last_arrival_time = 0UL;
 		hash_add(p_uid_map, &p_info->hnode, target_uid);
+		atomic_inc(&p_uid_map_count);
 		spin_unlock_irqrestore(&map_lock, flags);
-		printk(KERN_WARNING "hans uid %d added to p_uid_map\n", target_uid);
+		pr_debug("hans uid %d added to p_uid_map\n", target_uid);
 		return 0;
 	} else if (persistent == 2) {
 		hash_for_each_possible(p_uid_map, p_info, hnode, target_uid) {
 			if(p_info->uid == target_uid) {
 				hash_del(&p_info->hnode);
 				kfree(p_info);
+				atomic_dec(&p_uid_map_count);
 				spin_unlock_irqrestore(&map_lock, flags);
-				printk(KERN_WARNING "hans uid %d removed from p_uid_map\n", target_uid);
+				pr_debug("hans uid %d removed from p_uid_map\n", target_uid);
 				return 0;
 			}
 		}
 		spin_unlock_irqrestore(&map_lock, flags);
-		printk(KERN_WARNING "hans uid %d to remove not found in p_uid_map\n", target_uid);
+		pr_debug("hans uid %d to remove not found in p_uid_map\n", target_uid);
 		return -1;
 	}
 
@@ -105,10 +109,10 @@ static int hans_add_uid_hash(uid_t target_uid, int persistent) {
 		if(p_info->uid == target_uid) {
 			if(time_before(jiffies, p_info->last_arrival_time + HZ)) {
 				spin_unlock_irqrestore(&map_lock, flags);
-			    printk(KERN_WARNING "hans uid=%d, jiffies=%lu, less than 1 second after receiving last packet\n", target_uid, jiffies);
+				pr_debug("hans uid=%d, jiffies=%lu, less than 1 second after receiving last packet\n", target_uid, jiffies);
 				/* unfreeze */
 				if (hans_report(PKG, -1, target_uid /* -1 */, -1, target_uid, "PKG", -1) != HANS_NOERROR)
-					pr_err("%s: hans_report PKG failed!, uid = %d\n", __func__, target_uid);
+					pr_debug("%s: hans_report PKG failed!, uid = %d\n", __func__, target_uid);
 				return -1;
 			}
 		}
@@ -118,13 +122,14 @@ static int hans_add_uid_hash(uid_t target_uid, int persistent) {
 	info = kmalloc(sizeof(struct uid_info), GFP_ATOMIC);
 	if(info == NULL) {
 		spin_unlock_irqrestore(&map_lock, flags);
-		printk(KERN_WARNING "hans uid %d not added to uid_map due to no memory\n", target_uid);
+		pr_debug("hans uid %d not added to uid_map due to no memory\n", target_uid);
 		return -1;
 	}
 	info->uid = target_uid;
 	hash_add(uid_map, &info->hnode, target_uid);
+	atomic_inc(&uid_map_count);
 	spin_unlock_irqrestore(&map_lock, flags);
-	printk(KERN_WARNING "hans uid %d added to uid_map\n", target_uid);
+	pr_debug("hans uid %d added to uid_map\n", target_uid);
 	return 0;
 }
 
@@ -199,6 +204,7 @@ static bool hans_find_remove_monitored_uid_hash(uid_t target_uid)
 		if(info->uid == target_uid) {
 			hash_del(&info->hnode);
 			kfree(info);
+			atomic_dec(&uid_map_count);
 			found = true;
 			break;
 		}
@@ -206,7 +212,7 @@ static bool hans_find_remove_monitored_uid_hash(uid_t target_uid)
 	spin_unlock_irqrestore(&map_lock, flags);
 
 	if (found)
-		printk(KERN_WARNING "hans uid %d found and removed from uid_map\n", target_uid);
+		pr_debug("hans uid %d found and removed from uid_map\n", target_uid);
 
 	return found;
 }
@@ -233,6 +239,8 @@ static void hans_remove_all_monitored_uid_hash(void)
 
 	hash_init(uid_map);
 	hash_init(p_uid_map);
+	atomic_set(&uid_map_count, 0);
+	atomic_set(&p_uid_map_count, 0);
 
 	spin_unlock_irqrestore(&map_lock, flags);
 }
@@ -278,9 +286,12 @@ static unsigned int hans_nf_ipv4v6_in(void *priv,
 	uint hook;
 	struct net_device *dev = NULL;
 
+	/* Fast lockless bypass when no UIDs are being monitored */
+	if (likely(atomic_read(&uid_map_count) == 0 && atomic_read(&p_uid_map_count) == 0))
+		return NF_ACCEPT;
+
 	/* skb protection code */
 	if (!skb || !skb->len || !state) {
-		pr_err("%s, buffer empty\n", __func__);
 		return NF_ACCEPT;
 	}
 
@@ -312,14 +323,18 @@ static unsigned int hans_nf_ipv4v6_in(void *priv,
 	uid = sock2uid(sk);
 	if (uid < MIN_USERAPP_UID) return NF_ACCEPT;
 
-	hans_save_persistent_uid_info_hash(uid, skb);
+	if (atomic_read(&p_uid_map_count) > 0)
+		hans_save_persistent_uid_info_hash(uid, skb);
+
+	if (atomic_read(&uid_map_count) == 0)
+		return NF_ACCEPT;
 
 	/* Find the monitored UID and clear it from the monitored arry */
 	found = hans_find_remove_monitored_uid_hash(uid);
 	if (!found)
 		return NF_ACCEPT;
 	if (hans_report(PKG, -1, -1, -1, uid, "PKG", -1) != HANS_NOERROR)
-		pr_err("%s: hans_report PKG failed!, uid = %d\n", __func__, uid);
+		pr_debug("%s: hans_report PKG failed!, uid = %d\n", __func__, uid);
 
 	return NF_ACCEPT;
 }

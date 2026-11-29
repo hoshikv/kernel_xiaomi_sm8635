@@ -1,4 +1,4 @@
-menu "OPlus Power & Freezer Support"
+menu "OPlus Power, Freezer & Memory Support"
 
 config OPLUS_FEATURE_HANS
 	bool "OPlus HANS kernel freezer & binder/netfilter hooks"
@@ -16,5 +16,37 @@ config OPLUS_FREEZE_PROCESS
 	help
 	  Moves system_server to the front of the tasklist before freezing
 	  user-space tasks during s2idle suspend to reduce freeze aborts.
+
+config OPLUS_FEATURE_PCPPAGES_OPT
+	bool "OPlus bypass global drain_all_pages IPI stalls"
+	default y
+	depends on ANDROID_VENDOR_HOOKS
+	help
+	  Bypasses expensive cross-CPU drain_all_pages IPIs during page
+	  allocation slowpath.
+
+config OPLUS_FEATURE_DYNAMIC_READAHEAD
+	bool "OPlus dynamic readahead throttling for background tasks"
+	default y
+	depends on ANDROID_VENDOR_HOOKS
+	help
+	  Halves mmap readaround/readahead for non-UX background tasks when
+	  free memory is below high watermark.
+
+config OPLUS_FEATURE_KSWAPD_OPT
+	bool "OPlus kswapd high-order allocation reclaim optimization"
+	default y
+	depends on ANDROID_VENDOR_HOOKS
+	help
+	  Strips __GFP_RECLAIM on costly high-order allocations to prevent
+	  excessive kswapd0 wakeups and CPU drain.
+
+config OPLUS_FEATURE_KSHRINK_SLABD
+	bool "OPlus async kshrink_slabd worker"
+	default y
+	depends on ANDROID_VENDOR_HOOKS
+	help
+	  Offloads synchronous slab shrinking to a freezable async kthread
+	  pinned away from the prime core.
 
 endmenu
