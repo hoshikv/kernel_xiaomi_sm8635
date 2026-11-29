@@ -19,6 +19,7 @@
 #include <linux/kmod.h>
 #include <trace/events/power.h>
 #include <linux/cpuset.h>
+#include <linux/oplus_freeze.h>
 
 #include <trace/hooks/power.h>
 
@@ -41,6 +42,9 @@ static int try_to_freeze_tasks(bool user_only)
 	int sleep_usecs = USEC_PER_MSEC / 2; // Start with 0.5ms
 
 	pr_info("Freezing %s\n", what);
+
+	if (user_only)
+		oplus_freeze_advance_system_server();
 
 	start = ktime_get_boottime();
 

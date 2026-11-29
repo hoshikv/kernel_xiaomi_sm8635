@@ -1,0 +1,20 @@
+menu "OPlus Power & Freezer Support"
+
+config OPLUS_FEATURE_HANS
+	bool "OPlus HANS kernel freezer & binder/netfilter hooks"
+	default y
+	depends on ANDROID_BINDER_IPC && NETFILTER && CGROUP_FREEZER
+	help
+	  Built-in OPlus HANS (Hyper Application Navigation System) generic
+	  netlink, binder, signal, and netfilter hooks for ColorOS cgroup v2
+	  app freezing.
+
+config OPLUS_FREEZE_PROCESS
+	bool "OPlus advance system_server freeze ordering"
+	default y
+	depends on PM_SLEEP
+	help
+	  Moves system_server to the front of the tasklist before freezing
+	  user-space tasks during s2idle suspend to reduce freeze aborts.
+
+endmenu
