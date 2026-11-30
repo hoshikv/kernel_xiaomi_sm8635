@@ -16,7 +16,7 @@
 
 #define BOEFFLA_WL_BLOCKER_VERSION	"1.1.0"
 
-#define LIST_WL_DEFAULT			"qcom_rx_wakelock;pmo_wow_wl;wlan;wlan_wow_wl;NETLINK"
+#define LIST_WL_DEFAULT			"qcom_rx_wakelock;pmo_wow_wl;wlan;wlan_wow_wl;wlan_rx_wake;wlan_extscan_wl;wlan_pno_wl;wlan_ipa;NETLINK"
 
 #define LENGTH_LIST_WL			1024
 #define LENGTH_LIST_WL_DEFAULT		1024
