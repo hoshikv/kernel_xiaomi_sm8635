@@ -871,11 +871,7 @@ void pm_wakeup_ws_event(struct wakeup_source *ws, unsigned int msec, bool hard)
 
 	wakeup_source_report_event(ws, hard);
 
-	if (!msec
-#ifdef CONFIG_BOEFFLA_WL_BLOCKER
-	    || !ws->active
-#endif
-	   ) {
+	if (!msec) {
 		wakeup_source_deactivate(ws);
 		goto unlock;
 	}
